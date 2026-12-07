@@ -1,0 +1,398 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model Trip {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name         String
+  origin       String
+  destination  String
+  startDate    DateTime @map("start_date") @db.Date
+  endDate      DateTime @map("end_date") @db.Date
+  currency     String   @default("INR")
+  timezone     String   @default("Asia/Kolkata")
+  joinCode     String   @unique @map("join_code")
+  status       String   @default("active")
+  budgetMinor  BigInt?  @map("budget_minor")
+  isDemo       Boolean  @default(false) @map("is_demo")
+  createdBy    String   @map("created_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  closedAt     DateTime? @map("closed_at") @db.Timestamptz(6)
+
+  members        Member[]
+  upiProfiles    MemberUpiProfile[]
+  stops          Stop[]
+  legs           Leg[]
+  expenses       Expense[]
+  changeRequests ChangeRequest[]
+  payments       Payment[]
+  comments       Comment[]
+  auditLogs      AuditLog[]
+  attachments    Attachment[]
+  polls          Poll[]
+  rallyPins      RallyPin[]
+  liveLocations  LiveLocation[]
+
+  @@map("trips")
+}
+
+model Member {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tripId       String    @map("trip_id") @db.Uuid
+  userId       String?   @map("user_id") @db.Uuid
+  displayName  String    @map("display_name")
+  role         String    @default("member")
+  upiIdMasked  String?   @map("upi_id_masked")
+  joinedAt     DateTime  @default(now()) @map("joined_at") @db.Timestamptz(6)
+  eligibleFrom DateTime? @map("eligible_from") @db.Timestamptz(6)
+  leftAt       DateTime? @map("left_at") @db.Timestamptz(6)
+  isActive     Boolean   @default(true) @map("is_active")
+
+  trip             Trip               @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  upiProfile       MemberUpiProfile?
+  paidExpenses     Expense[]          @relation("ExpensePayer")
+  createdExpenses  Expense[]          @relation("ExpenseCreator")
+  expenseShares    ExpenseShare[]
+  changeRequests   ChangeRequest[]
+  changeApprovals  ChangeRequestApproval[]
+  paymentsFrom     Payment[]          @relation("PaymentFrom")
+  paymentsTo       Payment[]          @relation("PaymentTo")
+  paymentsCreated  Payment[]          @relation("PaymentCreator")
+  paymentsConfirmed Payment[]         @relation("PaymentConfirmer")
+  comments         Comment[]
+  auditLogs        AuditLog[]
+  attachments      Attachment[]
+  polls            Poll[]
+  pollVotes        PollVote[]
+  rallyPins        RallyPin[]
+  rallyResponses   RallyResponse[]
+  liveLocation     LiveLocation?
+
+  @@unique([tripId, userId])
+  @@index([tripId], map: "idx_members_trip")
+  @@index([userId], map: "idx_members_user")
+  @@map("members")
+}
+
+model MemberUpiProfile {
+  memberId  String   @id @map("member_id") @db.Uuid
+  tripId    String   @map("trip_id") @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  upiId     String   @map("upi_id")
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  trip   Trip   @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@map("member_upi_profiles")
+}
+
+model Stop {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tripId       String    @map("trip_id") @db.Uuid
+  orderKey     Float     @map("order_key")
+  place        String
+  arrivalAt    DateTime? @map("arrival_at") @db.Timestamptz(6)
+  departureAt  DateTime? @map("departure_at") @db.Timestamptz(6)
+  stayDuration String?   @map("stay_duration")
+  notes        String?
+  lat          Float?
+  lng          Float?
+  version      Int       @default(1)
+  updatedAt    DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  trip        Trip         @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  legsFrom    Leg[]        @relation("LegFromStop")
+  legsTo      Leg[]        @relation("LegToStop")
+  attachments Attachment[]
+
+  @@index([tripId, orderKey], map: "idx_stops_trip_order")
+  @@map("stops")
+}
+
+model Leg {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tripId     String   @map("trip_id") @db.Uuid
+  fromStopId String   @map("from_stop_id") @db.Uuid
+  toStopId   String   @map("to_stop_id") @db.Uuid
+  travelMode String   @default("car") @map("travel_mode")
+  notes      String?
+  version    Int      @default(1)
+  updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  trip        Trip         @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  fromStop    Stop         @relation("LegFromStop", fields: [fromStopId], references: [id], onDelete: Cascade)
+  toStop      Stop         @relation("LegToStop", fields: [toStopId], references: [id], onDelete: Cascade)
+  attachments Attachment[]
+
+  @@unique([tripId, fromStopId, toStopId])
+  @@map("legs")
+}
+
+model Expense {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tripId            String   @map("trip_id") @db.Uuid
+  clientId          String   @map("client_id")
+  title             String
+  amountMinor       BigInt   @map("amount_minor")
+  category          String
+  occurredAt        DateTime @map("occurred_at") @db.Timestamptz(6)
+  payerId           String   @map("payer_id") @db.Uuid
+  splitType         String   @map("split_type")
+  isFixedCost       Boolean  @default(false) @map("is_fixed_cost")
+  notes             String?
+  receiptPath       String?  @map("receipt_path")
+  status            String   @default("active")
+  needsReview       Boolean  @default(false) @map("needs_review")
+  version           Int      @default(1)
+  createdByMemberId String   @map("created_by_member_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  trip           Trip            @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  payer          Member          @relation("ExpensePayer", fields: [payerId], references: [id])
+  createdBy      Member          @relation("ExpenseCreator", fields: [createdByMemberId], references: [id])
+  shares         ExpenseShare[]
+  changeRequests ChangeRequest[]
+  comments       Comment[]
+
+  @@unique([tripId, clientId])
+  @@index([tripId, occurredAt(sort: Desc)], map: "idx_expenses_trip_time")
+  @@map("expenses")
+}
+
+model ExpenseShare {
+  id            String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  expenseId     String  @map("expense_id") @db.Uuid
+  memberId      String  @map("member_id") @db.Uuid
+  amountMinor   BigInt  @map("amount_minor")
+  adminOverride Boolean @default(false) @map("admin_override")
+
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  member  Member  @relation(fields: [memberId], references: [id])
+
+  @@unique([expenseId, memberId])
+  @@index([expenseId], map: "idx_shares_expense")
+  @@map("expense_shares")
+}
+
+model ChangeRequest {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tripId              String    @map("trip_id") @db.Uuid
+  expenseId           String    @map("expense_id") @db.Uuid
+  requestedByMemberId String    @map("requested_by_member_id") @db.Uuid
+  requestType         String    @map("request_type")
+  reason              String?
+  proposedPayload     Json      @map("proposed_payload")
+  affectedMemberIds   String[]  @map("affected_member_ids") @db.Uuid
+  worseOffMemberIds   String[]  @map("worse_off_member_ids") @db.Uuid
+  status              String    @default("pending")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  resolvedAt          DateTime? @map("resolved_at") @db.Timestamptz(6)
+
+  trip        Trip                    @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  expense     Expense                 @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  requestedBy Member                  @relation(fields: [requestedByMemberId], references: [id])
+  approvals   ChangeRequestApproval[]
+
+  @@index([tripId, status], map: "idx_cr_trip_status")
+  @@map("change_requests")
+}
+
+model ChangeRequestApproval {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requestId String   @map("request_id") @db.Uuid
+  memberId  String   @map("member_id") @db.Uuid
+  decision  String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  request ChangeRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  member  Member        @relation(fields: [memberId], references: [id])
+
+  @@unique([requestId, memberId])
+  @@map("change_request_approvals")
+}
+
+model Payment {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tripId              String    @map("trip_id") @db.Uuid
+  clientId            String    @map("client_id")
+  fromMemberId        String    @map("from_member_id") @db.Uuid
+  toMemberId          String    @map("to_member_id") @db.Uuid
+  amountMinor         BigInt    @map("amount_minor")
+  method              String
+  referenceNumber     String?   @map("reference_number")
+  notes               String?
+  status              String    @default("pending")
+  createdByMemberId   String    @map("created_by_member_id") @db.Uuid
+  confirmedByMemberId String?   @map("confirmed_by_member_id") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  confirmedAt         DateTime? @map("confirmed_at") @db.Timestamptz(6)
+
+  trip        Trip    @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  fromMember  Member  @relation("PaymentFrom", fields: [fromMemberId], references: [id])
+  toMember    Member  @relation("PaymentTo", fields: [toMemberId], references: [id])
+  createdBy   Member  @relation("PaymentCreator", fields: [createdByMemberId], references: [id])
+  confirmedBy Member? @relation("PaymentConfirmer", fields: [confirmedByMemberId], references: [id])
+
+  @@unique([tripId, clientId])
+  @@map("payments")
+}
+
+model Comment {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tripId    String   @map("trip_id") @db.Uuid
+  expenseId String   @map("expense_id") @db.Uuid
+  memberId  String   @map("member_id") @db.Uuid
+  body      String
+  isFlagged Boolean  @default(false) @map("is_flagged")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  trip    Trip    @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  member  Member  @relation(fields: [memberId], references: [id])
+
+  @@map("comments")
+}
+
+model AuditLog {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tripId        String   @map("trip_id") @db.Uuid
+  actorMemberId String?  @map("actor_member_id") @db.Uuid
+  action        String
+  entityType    String   @map("entity_type")
+  entityId      String   @map("entity_id")
+  oldValues     Json?    @map("old_values")
+  newValues     Json?    @map("new_values")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  trip  Trip    @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  actor Member? @relation(fields: [actorMemberId], references: [id])
+
+  @@index([tripId, createdAt(sort: Desc)], map: "idx_audit_trip_time")
+  @@map("audit_log")
+}
+
+model Attachment {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tripId             String   @map("trip_id") @db.Uuid
+  stopId             String?  @map("stop_id") @db.Uuid
+  legId              String?  @map("leg_id") @db.Uuid
+  title              String
+  kind               String
+  textContent        String?  @map("text_content")
+  storagePath        String?  @map("storage_path")
+  mimeType           String?  @map("mime_type")
+  sizeBytes          Int?     @map("size_bytes")
+  uploadedByMemberId String   @map("uploaded_by_member_id") @db.Uuid
+  allowedMemberIds   String[] @map("allowed_member_ids") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  trip       Trip   @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  stop       Stop?  @relation(fields: [stopId], references: [id], onDelete: SetNull)
+  leg        Leg?   @relation(fields: [legId], references: [id], onDelete: SetNull)
+  uploadedBy Member @relation(fields: [uploadedByMemberId], references: [id])
+
+  @@map("attachments")
+}
+
+model Poll {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tripId            String    @map("trip_id") @db.Uuid
+  question          String
+  createdByMemberId String    @map("created_by_member_id") @db.Uuid
+  closesAt          DateTime  @map("closes_at") @db.Timestamptz(6)
+  isClosed          Boolean   @default(false) @map("is_closed")
+  appliedOptionId   String?   @map("applied_option_id") @db.Uuid
+  appliedAt         DateTime? @map("applied_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  trip      Trip         @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  createdBy Member       @relation(fields: [createdByMemberId], references: [id])
+  options   PollOption[]
+  votes     PollVote[]
+
+  @@map("polls")
+}
+
+model PollOption {
+  id            String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pollId        String  @map("poll_id") @db.Uuid
+  label         String
+  actionType    String  @default("none") @map("action_type")
+  actionPayload Json?   @map("action_payload")
+  sortOrder     Int     @default(0) @map("sort_order")
+
+  poll  Poll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  votes PollVote[]
+
+  @@map("poll_options")
+}
+
+model PollVote {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  pollId    String   @map("poll_id") @db.Uuid
+  optionId  String   @map("option_id") @db.Uuid
+  memberId  String   @map("member_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  poll   Poll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  option PollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  member Member     @relation(fields: [memberId], references: [id])
+
+  @@unique([pollId, memberId])
+  @@map("poll_votes")
+}
+
+model RallyPin {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tripId            String   @map("trip_id") @db.Uuid
+  createdByMemberId String   @map("created_by_member_id") @db.Uuid
+  place             String
+  meetAt            DateTime @map("meet_at") @db.Timestamptz(6)
+  notes             String?
+  lat               Float?
+  lng               Float?
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  trip      Trip            @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  createdBy Member          @relation(fields: [createdByMemberId], references: [id])
+  responses RallyResponse[]
+
+  @@map("rally_pins")
+}
+
+model RallyResponse {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  rallyPinId String   @map("rally_pin_id") @db.Uuid
+  memberId   String   @map("member_id") @db.Uuid
+  status     String
+  updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  rallyPin RallyPin @relation(fields: [rallyPinId], references: [id], onDelete: Cascade)
+  member   Member   @relation(fields: [memberId], references: [id])
+
+  @@unique([rallyPinId, memberId])
+  @@map("rally_responses")
+}
+
+model LiveLocation {
+  memberId       String   @id @map("member_id") @db.Uuid
+  tripId         String   @map("trip_id") @db.Uuid
+  lat            Float
+  lng            Float
+  accuracyMeters Float?   @map("accuracy_meters")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  trip   Trip   @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@map("live_locations")
+}
+
